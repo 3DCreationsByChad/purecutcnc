@@ -16,6 +16,9 @@
 
 import type { ToolpathPoint } from './types'
 
+/** Rise over run beyond which a sub-cell segment is treated as a step. */
+const STEEP_SLOPE = 4
+
 /**
  * Keep a surface-following pass from cutting across a cliff (issue #938).
  *
@@ -43,12 +46,21 @@ import type { ToolpathPoint } from './types'
  * `requiredZ` is the strategy's own Z for a vertex at that point, with every
  * clamp it applies, so a vertex added here is one the strategy would itself
  * have placed. A non-finite value means nothing constrains the point.
+ *
+ * Sampling cannot see a jump that falls between two samples. A face taller
+ * than the cutter radius makes the cutter-location surface step, and a short
+ * segment up or down it passes every check while taking the edge off. So a
+ * segment no longer than a cell and steeper than `STEEP_SLOPE` is not cut as a
+ * line: it rises before it travels, and travels before it descends. That path
+ * is nowhere below the line, and leaves at most one segment length of stock.
+ * Only callers that pass `squareSteps` get this; the others are unchanged.
  */
 export function refineSurfacePathAtCliffs(
   points: ToolpathPoint[],
   requiredZ: (x: number, y: number) => number,
   cellSize: number,
   closed = false,
+  squareSteps = false,
 ): ToolpathPoint[] {
   if (points.length < 2 || !(cellSize > 0)) return points
   const tolerance = Math.max(1e-6, cellSize / 4)
@@ -76,6 +88,17 @@ export function refineSurfacePathAtCliffs(
     return worst
   }
 
+  /** Take `b` as the next vertex, squaring off a near-vertical step from `a`. */
+  const emit = (a: ToolpathPoint, b: ToolpathPoint): void => {
+    const length = Math.hypot(b.x - a.x, b.y - a.y)
+    const rise = b.z - a.z
+    if (squareSteps && length > 1e-9 && length <= cellSize && Math.abs(rise) > Math.max(tolerance, STEEP_SLOPE * length)) {
+      out.push(rise > 0 ? { x: a.x, y: a.y, z: b.z } : { x: b.x, y: b.y, z: a.z })
+      changed = true
+    }
+    out.push(b)
+  }
+
   const refine = (a: ToolpathPoint, b: ToolpathPoint, depth: number): void => {
     const length = Math.hypot(b.x - a.x, b.y - a.y)
     if (Math.abs(b.z - a.z) <= tolerance) {
@@ -86,7 +109,7 @@ export function refineSurfacePathAtCliffs(
     // Shorter than a quarter cell, what is left is within the height map's
     // own resolution, which places a wall to within a cell.
     if (violation === null || length <= minimumLength || depth >= 32) {
-      out.push(b)
+      emit(a, b)
       return
     }
     changed = true

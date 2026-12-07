@@ -292,7 +292,7 @@ function liftFragment(
   }
   const flush = (closed = false): void => {
     if (current.length >= (closed ? 3 : 2)) {
-      lifted.push({ points: refineSurfacePathAtCliffs(current, vertexZ, heightMap.cellSize, closed), closed })
+      lifted.push({ points: refineSurfacePathAtCliffs(current, vertexZ, heightMap.cellSize, closed, true), closed })
     }
     current = []
     previousFloor = null
@@ -521,13 +521,14 @@ function emitContours(
   const axialLeave = Math.max(0, operation.stockToLeaveAxial)
   const safeLinkCheck = buildLinkCheck(heightMap, tool, axialLeave, domainCheck.linkInside, retainedCheck, support)
   const linkMaxDistance = spacing * LINK_REACH_IN_SPACINGS
+  const linkTipZ = (x: number, y: number): number => {
+    const mapped = smoothToolTipZAt(x, y, heightMap, tool)
+    if (!Number.isFinite(mapped)) return mapped
+    const surfaceZ = support ? support.tipZAt(x, y, mapped) : mapped
+    return Math.max(surfaceZ + axialLeave, minCutZAtPoint({ x, y }))
+  }
   const liftedLink = buildLiftedLink({
-    surfaceTipZ: (x, y) => {
-      const mapped = smoothToolTipZAt(x, y, heightMap, tool)
-      if (!Number.isFinite(mapped)) return mapped
-      const surfaceZ = support ? support.tipZAt(x, y, mapped) : mapped
-      return Math.max(surfaceZ + axialLeave, minCutZAtPoint({ x, y }))
-    },
+    surfaceTipZ: linkTipZ,
     spacing: heightMap.cellSize / 2,
     linkInside: domainCheck.linkInside,
     retainedCheck,
@@ -570,7 +571,8 @@ function emitContours(
     if (position && position.z < safeZ) {
       const lifted = liftedLink(position, entry)
       if (lifted) {
-        appendAll(moves, liftedLinkMoves(lifted))
+        // The link's own vertices can straddle a cliff too, as a pass's can.
+        appendAll(moves, liftedLinkMoves(refineSurfacePathAtCliffs(lifted, linkTipZ, heightMap.cellSize, false, true)))
         position = lifted[lifted.length - 1]
       }
     }
